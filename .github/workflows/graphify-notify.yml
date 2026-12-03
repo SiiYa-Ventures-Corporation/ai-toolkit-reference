@@ -68,6 +68,6 @@ jobs:
           set -euo pipefail
           gh api "repos/${{ github.repository_owner }}/ai-operating-system/dispatches" \
             -f event_type=graphify-source-pushed \
-            -F "client_payload[repo]=${{ github.repository }}" \
-            -F "client_payload[sha]=${{ github.sha }}" \
-            -F "client_payload[ref]=${{ github.ref_name }}"
+            -f "client_payload[repo]=${{ github.repository }}" \
+            -f "client_payload[sha]=${{ github.sha }}" \
+            -f "client_payload[ref]=${{ github.ref_name }}"
