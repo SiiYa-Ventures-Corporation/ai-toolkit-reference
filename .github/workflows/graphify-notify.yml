@@ -1,0 +1,73 @@
+name: graphify-notify
+
+# Notifies ai-operating-system's enterprise-graph build on every push to this
+# repo's authoritative branch (main), so the knowledge graph it feeds agents
+# doesn't wait for the 12h/daily backup cron to pick this repo up. Touches
+# nothing in THIS repo's own CI -- read-only checkout-free dispatch only.
+#
+# Part of the Dec 2 2026 event-driven Graphify refresh directive
+# (ai-operating-system#3287), approved by the Owner via AskUserQuestion on
+# that issue's chat thread ("Yes, all 9 now"). This repo was selected because
+# it is `active` in the canonical registry (repositories.yaml) with
+# authoritative_branch: main -- see the design comment on #3287 for the full
+# rollout list and why 6 archived repos + Gov-Vendors were excluded.
+#
+# AUTH: siiya-ventures-botv1 GitHub App, same pattern as
+# ai-operating-system's repo-index.yml and enterprise-graph.yml. Requires two
+# Actions secrets ON THIS REPO (not inherited from anywhere -- confirmed from
+# repo-index.yml's own comment that these are repo-level, Owner-added):
+#   - VENTURES_BOTV1_APP_ID       = 4334781
+#   - VENTURES_BOTV1_PRIVATE_KEY  = the bot App private key (PEM, not a PAT)
+# As of this workflow's creation these secrets are NOT YET present on this
+# repo -- the preflight step below fails loudly (not silently) until the
+# Owner adds them. Setting them as ORGANIZATION secrets (visible to all
+# repos) once, instead of repeating this per-repo, is recommended: it covers
+# this rollout's other repos and any future one with a single action.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}   # manual trigger, so this can be verified without waiting for a real push
+
+permissions:
+  contents: read
+
+concurrency:
+  group: graphify-notify
+  cancel-in-progress: true
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Preflight -- required secrets present
+        env:
+          VENTURES_BOTV1_APP_ID: ${{ secrets.VENTURES_BOTV1_APP_ID }}
+          VENTURES_BOTV1_PRIVATE_KEY: ${{ secrets.VENTURES_BOTV1_PRIVATE_KEY }}
+        run: |
+          missing=0
+          [ -z "${VENTURES_BOTV1_APP_ID}" ] && { echo "::error title=Missing secret::VENTURES_BOTV1_APP_ID is not set on this repo (Settings -> Secrets and variables -> Actions). Value: 4334781"; missing=1; }
+          [ -z "${VENTURES_BOTV1_PRIVATE_KEY}" ] && { echo "::error title=Missing secret::VENTURES_BOTV1_PRIVATE_KEY is not set on this repo (siiya-ventures-botv1 App PEM)."; missing=1; }
+          [ "$missing" -ne 0 ] && exit 1
+          echo "Bot App secrets present."
+
+      - name: Mint bot App token (ai-operating-system dispatch only)
+        id: app-token
+        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1
+        with:
+          app-id: ${{ secrets.VENTURES_BOTV1_APP_ID }}
+          private-key: ${{ secrets.VENTURES_BOTV1_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ai-operating-system
+
+      - name: Dispatch graphify-source-pushed to ai-operating-system
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${{ github.repository_owner }}/ai-operating-system/dispatches" \
+            -f event_type=graphify-source-pushed \
+            -F "client_payload[repo]=${{ github.repository }}" \
+            -F "client_payload[sha]=${{ github.sha }}" \
+            -F "client_payload[ref]=${{ github.ref_name }}"
